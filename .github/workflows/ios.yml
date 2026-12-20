@@ -1,0 +1,60 @@
+name: Build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  mac:
+    # Two kinds of Mac, because GitHub sometimes has none free of one kind and gives up after 15 minutes.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unlock
+        env:
+          KEY: ${{ secrets.KEY }}
+        run: mkdir w && openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -in app.bin -pass env:KEY | tar xz -C w
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: w/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # What it says goes into the locked result: a public run's log can be read by anyone.
+      - name: Build and try
+        run: cd w && mkdir -p out && bash flows/build.sh > out/build.log 2>&1
+      - name: Lock
+        if: always()
+        env:
+          KEY: ${{ secrets.KEY }}
+        run: tar cz -C w out | openssl enc -aes-256-cbc -pbkdf2 -md sha256 -out result.bin -pass env:KEY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.mac }}
+          path: result.bin
+      - run: echo yes > passed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ matrix.mac }}
+          path: passed
+  # One good Mac is enough.
+  passed:
+    needs: mac
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: passed-*
+      - run: ls -d passed-*
